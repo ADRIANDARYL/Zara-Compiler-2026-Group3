@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 
-# Locate the existing symbol table and semantic analyzer.
 SRC_DIR = Path(__file__).resolve().parents[1]
 SYMBOL_TABLE_PATH = SRC_DIR / "symbol-table" / "symbol_table.py"
 ANALYZER_PATH = Path(__file__).parent / "semantic_analyzer.py"
@@ -45,6 +44,46 @@ class TestSemanticAnalyzer(unittest.TestCase):
             "name": name
         }
 
+    def array_literal(self, elements):
+        return {
+            "type": "ArrayLiteral",
+            "elements": elements
+        }
+
+    def index_expression(self, name, index):
+        return {
+            "type": "IndexExpression",
+            "array": self.identifier(name),
+            "index": index
+        }
+
+    def call(self, name, member=None, arguments=None):
+        if arguments is None:
+            arguments = []
+
+        if member is None:
+            callee = self.identifier(name)
+        else:
+            callee = {
+                "type": "MemberAccess",
+                "object": self.identifier(name),
+                "member": member
+            }
+
+        return {
+            "type": "CallExpression",
+            "callee": callee,
+            "arguments": arguments
+        }
+
+    def declaration(self, data_type, name, initializer=None):
+        return {
+            "type": "VariableDeclaration",
+            "data_type": data_type,
+            "name": name,
+            "initializer": initializer
+        }
+
     def make_function(self, name="calculate", return_type="Integer",
                       parameters=None, body_statements=None):
         if parameters is None:
@@ -72,12 +111,10 @@ class TestSemanticAnalyzer(unittest.TestCase):
         ast = {
             "type": "Program",
             "statements": [
-                {
-                    "type": "VariableDeclaration",
-                    "data_type": "Integer",
-                    "name": "age",
-                    "initializer": self.literal("INTEGER_LITERAL", "19")
-                }
+                self.declaration(
+                    "Integer", "age",
+                    self.literal("INTEGER_LITERAL", "19")
+                )
             ]
         }
 
@@ -90,12 +127,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
         ast = {
             "type": "Program",
             "statements": [
-                {
-                    "type": "VariableDeclaration",
-                    "data_type": "Integer",
-                    "name": "age",
-                    "initializer": None
-                },
+                self.declaration("Integer", "age"),
                 {
                     "type": "Assignment",
                     "target": self.identifier("age"),
@@ -128,17 +160,15 @@ class TestSemanticAnalyzer(unittest.TestCase):
         ast = {
             "type": "Program",
             "statements": [
-                {
-                    "type": "VariableDeclaration",
-                    "data_type": "Integer",
-                    "name": "total",
-                    "initializer": {
+                self.declaration(
+                    "Integer", "total",
+                    {
                         "type": "BinaryExpression",
                         "operator": "+",
                         "left": self.literal("INTEGER_LITERAL", "10"),
                         "right": self.literal("INTEGER_LITERAL", "5")
                     }
-                }
+                )
             ]
         }
 
@@ -151,18 +181,8 @@ class TestSemanticAnalyzer(unittest.TestCase):
         ast = {
             "type": "Program",
             "statements": [
-                {
-                    "type": "VariableDeclaration",
-                    "data_type": "Integer",
-                    "name": "age",
-                    "initializer": None
-                },
-                {
-                    "type": "VariableDeclaration",
-                    "data_type": "Integer",
-                    "name": "age",
-                    "initializer": None
-                }
+                self.declaration("Integer", "age"),
+                self.declaration("Integer", "age")
             ]
         }
 
@@ -183,12 +203,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
                 {
                     "type": "Block",
                     "statements": [
-                        {
-                            "type": "VariableDeclaration",
-                            "data_type": "Integer",
-                            "name": "score",
-                            "initializer": None
-                        }
+                        self.declaration("Integer", "score")
                     ]
                 },
                 {
@@ -206,12 +221,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
         ast = {
             "type": "Program",
             "statements": [
-                {
-                    "type": "VariableDeclaration",
-                    "data_type": "Integer",
-                    "name": "age",
-                    "initializer": None
-                },
+                self.declaration("Integer", "age"),
                 {
                     "type": "Block",
                     "statements": [
@@ -250,9 +260,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
             ]
         }
 
-        errors = self.analyzer.analyze(ast)
-
-        self.assertEqual(errors, [])
+        self.assertEqual(self.analyzer.analyze(ast), [])
 
     def test_invalid_if_condition(self):
         ast = {
@@ -284,12 +292,10 @@ class TestSemanticAnalyzer(unittest.TestCase):
     def make_for_loop(self, condition):
         return {
             "type": "ForStatement",
-            "initializer": {
-                "type": "VariableDeclaration",
-                "data_type": "Integer",
-                "name": "i",
-                "initializer": self.literal("INTEGER_LITERAL", "0")
-            },
+            "initializer": self.declaration(
+                "Integer", "i",
+                self.literal("INTEGER_LITERAL", "0")
+            ),
             "condition": condition,
             "update": {
                 "type": "UpdateStatement",
@@ -310,26 +316,22 @@ class TestSemanticAnalyzer(unittest.TestCase):
             "right": self.literal("INTEGER_LITERAL", "5")
         }
 
-        ast = {
+        errors = self.analyzer.analyze({
             "type": "Program",
             "statements": [self.make_for_loop(condition)]
-        }
-
-        errors = self.analyzer.analyze(ast)
+        })
 
         self.assertEqual(errors, [])
 
     def test_invalid_for_loop_condition(self):
-        ast = {
+        errors = self.analyzer.analyze({
             "type": "Program",
             "statements": [
                 self.make_for_loop(
                     self.literal("INTEGER_LITERAL", "10")
                 )
             ]
-        }
-
-        errors = self.analyzer.analyze(ast)
+        })
 
         self.assertTrue(
             any("For loop condition must evaluate to Boolean" in error
@@ -337,19 +339,17 @@ class TestSemanticAnalyzer(unittest.TestCase):
         )
 
     def test_undeclared_variable_in_for_condition(self):
-        ast = {
+        errors = self.analyzer.analyze({
             "type": "Program",
             "statements": [
                 self.make_for_loop(self.identifier("unknown"))
             ]
-        }
-
-        errors = self.analyzer.analyze(ast)
+        })
 
         self.assertTrue(any("unknown" in error for error in errors))
 
     def test_for_loop_variable_scope(self):
-        ast = {
+        errors = self.analyzer.analyze({
             "type": "Program",
             "statements": [
                 self.make_for_loop(
@@ -360,9 +360,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
                     "arguments": [self.identifier("i")]
                 }
             ]
-        }
-
-        errors = self.analyzer.analyze(ast)
+        })
 
         self.assertTrue(any("i" in error for error in errors))
 
@@ -381,30 +379,26 @@ class TestSemanticAnalyzer(unittest.TestCase):
         }
 
     def test_valid_do_while_condition(self):
-        ast = {
+        errors = self.analyzer.analyze({
             "type": "Program",
             "statements": [
                 self.make_do_while(
                     self.literal("BOOLEAN_LITERAL", "true")
                 )
             ]
-        }
-
-        errors = self.analyzer.analyze(ast)
+        })
 
         self.assertEqual(errors, [])
 
     def test_invalid_do_while_condition(self):
-        ast = {
+        errors = self.analyzer.analyze({
             "type": "Program",
             "statements": [
                 self.make_do_while(
                     self.literal("INTEGER_LITERAL", "10")
                 )
             ]
-        }
-
-        errors = self.analyzer.analyze(ast)
+        })
 
         self.assertTrue(
             any("Do-while condition must evaluate to Boolean" in error
@@ -412,7 +406,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
         )
 
     # --------------------------------------------------
-    # FUNCTION DECLARATION AND PARAMETER VALIDATION
+    # FUNCTION DECLARATION AND VALIDATION
     # --------------------------------------------------
 
     def test_function_parameter_scope(self):
@@ -432,7 +426,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
             ]
         )
 
-        ast = {
+        errors = self.analyzer.analyze({
             "type": "Program",
             "statements": [
                 function,
@@ -441,9 +435,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
                     "expression": self.identifier("value")
                 }
             ]
-        }
-
-        errors = self.analyzer.analyze(ast)
+        })
 
         self.assertTrue(
             any("value" in error and "not declared" in error
@@ -460,12 +452,13 @@ class TestSemanticAnalyzer(unittest.TestCase):
             ]
         )
 
-        errors = self.analyzer.analyze({
-            "type": "Program",
-            "statements": [function]
-        })
-
-        self.assertEqual(errors, [])
+        self.assertEqual(
+            self.analyzer.analyze({
+                "type": "Program",
+                "statements": [function]
+            }),
+            []
+        )
 
     def test_invalid_function_return_type(self):
         function = self.make_function(
@@ -487,7 +480,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
         )
 
     def test_return_outside_function(self):
-        ast = {
+        errors = self.analyzer.analyze({
             "type": "Program",
             "statements": [
                 {
@@ -495,20 +488,16 @@ class TestSemanticAnalyzer(unittest.TestCase):
                     "value": self.literal("INTEGER_LITERAL", "10")
                 }
             ]
-        }
-
-        errors = self.analyzer.analyze(ast)
+        })
 
         self.assertTrue(
             any("outside a function" in error for error in errors)
         )
 
     def test_function_missing_return(self):
-        function = self.make_function()
-
         errors = self.analyzer.analyze({
             "type": "Program",
-            "statements": [function]
+            "statements": [self.make_function()]
         })
 
         self.assertTrue(
@@ -535,13 +524,10 @@ class TestSemanticAnalyzer(unittest.TestCase):
 
         call = {
             "type": "ExpressionStatement",
-            "expression": {
-                "type": "CallExpression",
-                "callee": self.identifier("calculate"),
-                "arguments": [
-                    self.literal("INTEGER_LITERAL", "5")
-                ]
-            }
+            "expression": self.call(
+                "calculate",
+                arguments=[self.literal("INTEGER_LITERAL", "5")]
+            )
         }
 
         errors = self.analyzer.analyze({
@@ -552,27 +538,19 @@ class TestSemanticAnalyzer(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_undeclared_function_call(self):
-        call = {
-            "type": "ExpressionStatement",
-            "expression": {
-                "type": "CallExpression",
-                "callee": self.identifier("unknown_function"),
-                "arguments": []
-            }
-        }
-
         errors = self.analyzer.analyze({
             "type": "Program",
-            "statements": [call]
+            "statements": [
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call("unknown_function")
+                }
+            ]
         })
 
         self.assertTrue(
             any("not declared" in error for error in errors)
         )
-
-    # --------------------------------------------------
-    # ADDITIONAL FUNCTION VALIDATION
-    # --------------------------------------------------
 
     def test_duplicate_function_declaration(self):
         first = self.make_function(
@@ -605,16 +583,8 @@ class TestSemanticAnalyzer(unittest.TestCase):
     def test_duplicate_function_parameters(self):
         function = self.make_function(
             parameters=[
-                {
-                    "type": "Parameter",
-                    "name": "value",
-                    "data_type": "Integer"
-                },
-                {
-                    "type": "Parameter",
-                    "name": "value",
-                    "data_type": "Float"
-                }
+                {"type": "Parameter", "name": "value", "data_type": "Integer"},
+                {"type": "Parameter", "name": "value", "data_type": "Float"}
             ],
             body_statements=[
                 {
@@ -636,11 +606,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
     def test_function_call_wrong_argument_count(self):
         function = self.make_function(
             parameters=[
-                {
-                    "type": "Parameter",
-                    "name": "value",
-                    "data_type": "Integer"
-                }
+                {"type": "Parameter", "name": "value", "data_type": "Integer"}
             ],
             body_statements=[
                 {
@@ -650,18 +616,15 @@ class TestSemanticAnalyzer(unittest.TestCase):
             ]
         )
 
-        call = {
-            "type": "ExpressionStatement",
-            "expression": {
-                "type": "CallExpression",
-                "callee": self.identifier("calculate"),
-                "arguments": []
-            }
-        }
-
         errors = self.analyzer.analyze({
             "type": "Program",
-            "statements": [function, call]
+            "statements": [
+                function,
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call("calculate")
+                }
+            ]
         })
 
         self.assertTrue(
@@ -672,11 +635,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
     def test_function_call_wrong_argument_type(self):
         function = self.make_function(
             parameters=[
-                {
-                    "type": "Parameter",
-                    "name": "value",
-                    "data_type": "Integer"
-                }
+                {"type": "Parameter", "name": "value", "data_type": "Integer"}
             ],
             body_statements=[
                 {
@@ -686,25 +645,431 @@ class TestSemanticAnalyzer(unittest.TestCase):
             ]
         )
 
-        call = {
-            "type": "ExpressionStatement",
-            "expression": {
-                "type": "CallExpression",
-                "callee": self.identifier("calculate"),
-                "arguments": [
-                    self.literal("STRING_LITERAL", '"hello"')
-                ]
-            }
-        }
-
         errors = self.analyzer.analyze({
             "type": "Program",
-            "statements": [function, call]
+            "statements": [
+                function,
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "calculate",
+                        arguments=[
+                            self.literal("STRING_LITERAL", '"hello"')
+                        ]
+                    )
+                }
+            ]
         })
 
         self.assertTrue(
             any("must be Integer" in error for error in errors)
         )
+
+    # --------------------------------------------------
+    # ARRAY TESTS
+    # --------------------------------------------------
+
+    def test_valid_integer_array_declaration(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Array", "numbers",
+                    self.array_literal([
+                        self.literal("INTEGER_LITERAL", "10"),
+                        self.literal("INTEGER_LITERAL", "20"),
+                        self.literal("INTEGER_LITERAL", "30")
+                    ])
+                )
+            ]
+        })
+
+        symbol = self.symbol_table.search("numbers")
+
+        self.assertEqual(errors, [])
+        self.assertEqual(symbol.element_type, "Integer")
+        self.assertEqual(symbol.value, [10, 20, 30])
+
+    def test_valid_float_array_accepts_integer_values(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Array", "numbers",
+                    self.array_literal([
+                        self.literal("FLOAT_LITERAL", "1.5"),
+                        self.literal("INTEGER_LITERAL", "2")
+                    ])
+                )
+            ]
+        })
+
+        symbol = self.symbol_table.search("numbers")
+
+        self.assertEqual(errors, [])
+        self.assertEqual(symbol.element_type, "Float")
+        self.assertEqual(symbol.value, [1.5, 2.0])
+
+    def test_mixed_array_types_are_rejected(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Array", "mixed",
+                    self.array_literal([
+                        self.literal("INTEGER_LITERAL", "10"),
+                        self.literal("STRING_LITERAL", '"hello"')
+                    ])
+                )
+            ]
+        })
+
+        self.assertTrue(
+            any("mixed element types" in error for error in errors)
+        )
+
+    def test_empty_array_is_rejected(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Array", "empty", self.array_literal([]))
+            ]
+        })
+
+        self.assertTrue(any("at least one element" in error for error in errors))
+
+    def test_array_index_returns_element(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Array", "numbers",
+                    self.array_literal([
+                        self.literal("INTEGER_LITERAL", "10"),
+                        self.literal("INTEGER_LITERAL", "20")
+                    ])
+                ),
+                self.declaration(
+                    "Integer", "first",
+                    self.index_expression(
+                        "numbers",
+                        self.literal("INTEGER_LITERAL", "0")
+                    )
+                )
+            ]
+        })
+
+        self.assertEqual(errors, [])
+        self.assertEqual(self.symbol_table.search("first").value, 10)
+
+    def test_array_index_must_be_integer(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Array", "numbers",
+                    self.array_literal([
+                        self.literal("INTEGER_LITERAL", "10")
+                    ])
+                ),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.index_expression(
+                        "numbers",
+                        self.literal("STRING_LITERAL", '"zero"')
+                    )
+                }
+            ]
+        })
+
+        self.assertTrue(
+            any("Array index must be an Integer" in error for error in errors)
+        )
+
+    def test_array_index_out_of_range(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Array", "numbers",
+                    self.array_literal([
+                        self.literal("INTEGER_LITERAL", "10")
+                    ])
+                ),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.index_expression(
+                        "numbers",
+                        self.literal("INTEGER_LITERAL", "5")
+                    )
+                }
+            ]
+        })
+
+        self.assertTrue(
+            any("out of range" in error for error in errors)
+        )
+
+    def test_array_element_assignment(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Array", "numbers",
+                    self.array_literal([
+                        self.literal("INTEGER_LITERAL", "10"),
+                        self.literal("INTEGER_LITERAL", "20")
+                    ])
+                ),
+                {
+                    "type": "Assignment",
+                    "target": self.index_expression(
+                        "numbers",
+                        self.literal("INTEGER_LITERAL", "1")
+                    ),
+                    "value": self.literal("INTEGER_LITERAL", "99")
+                }
+            ]
+        })
+
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            self.symbol_table.search("numbers").value,
+            [10, 99]
+        )
+
+    def test_array_element_assignment_wrong_type(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Array", "numbers",
+                    self.array_literal([
+                        self.literal("INTEGER_LITERAL", "10")
+                    ])
+                ),
+                {
+                    "type": "Assignment",
+                    "target": self.index_expression(
+                        "numbers",
+                        self.literal("INTEGER_LITERAL", "0")
+                    ),
+                    "value": self.literal("STRING_LITERAL", '"wrong"')
+                }
+            ]
+        })
+
+        self.assertTrue(
+            any("Cannot assign" in error for error in errors)
+        )
+
+    # --------------------------------------------------
+    # STACK TESTS
+    # --------------------------------------------------
+
+    def test_stack_first_push_infers_element_type(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Stack", "items"),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "items", "push",
+                        [self.literal("INTEGER_LITERAL", "10")]
+                    )
+                }
+            ]
+        })
+
+        symbol = self.symbol_table.search("items")
+
+        self.assertEqual(errors, [])
+        self.assertEqual(symbol.element_type, "Integer")
+        self.assertEqual(symbol.value, [10])
+
+    def test_stack_accepts_matching_push(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Stack", "items"),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "items", "push",
+                        [self.literal("INTEGER_LITERAL", "10")]
+                    )
+                },
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "items", "push",
+                        [self.literal("INTEGER_LITERAL", "20")]
+                    )
+                }
+            ]
+        })
+
+        self.assertEqual(errors, [])
+        self.assertEqual(self.symbol_table.search("items").value, [10, 20])
+
+    def test_stack_rejects_wrong_push_type(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Stack", "items"),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "items", "push",
+                        [self.literal("INTEGER_LITERAL", "10")]
+                    )
+                },
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "items", "push",
+                        [self.literal("STRING_LITERAL", '"wrong"')]
+                    )
+                }
+            ]
+        })
+
+        self.assertTrue(
+            any("Cannot push" in error for error in errors)
+        )
+
+    def test_stack_pop_returns_element(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Stack", "items"),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "items", "push",
+                        [self.literal("INTEGER_LITERAL", "10")]
+                    )
+                },
+                self.declaration(
+                    "Integer", "removed",
+                    self.call("items", "pop")
+                )
+            ]
+        })
+
+        self.assertEqual(errors, [])
+        self.assertEqual(self.symbol_table.search("removed").value, 10)
+        self.assertEqual(self.symbol_table.search("items").value, [])
+
+    def test_stack_peek_returns_top_element(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Stack", "items"),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "items", "push",
+                        [self.literal("INTEGER_LITERAL", "25")]
+                    )
+                },
+                self.declaration(
+                    "Integer", "top",
+                    self.call("items", "peek")
+                )
+            ]
+        })
+
+        self.assertEqual(errors, [])
+        self.assertEqual(self.symbol_table.search("top").value, 25)
+        self.assertEqual(self.symbol_table.search("items").value, [25])
+
+    def test_stack_pop_empty_is_rejected(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Stack", "items"),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call("items", "pop")
+                }
+            ]
+        })
+
+        self.assertTrue(
+            any("empty stack" in error.lower() for error in errors)
+        )
+
+    def test_stack_peek_empty_is_rejected(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Stack", "items"),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call("items", "peek")
+                }
+            ]
+        })
+
+        self.assertTrue(
+            any("empty stack" in error.lower() for error in errors)
+        )
+
+    def test_stack_push_requires_one_argument(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration("Stack", "items"),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call("items", "push")
+                }
+            ]
+        })
+
+        self.assertTrue(
+            any("expects 1 argument" in error for error in errors)
+        )
+
+    def test_stack_operation_on_non_stack_is_rejected(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                self.declaration(
+                    "Integer", "number",
+                    self.literal("INTEGER_LITERAL", "10")
+                ),
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "number", "push",
+                        [self.literal("INTEGER_LITERAL", "5")]
+                    )
+                }
+            ]
+        })
+
+        self.assertTrue(
+            any("is not a Stack" in error for error in errors)
+        )
+
+    def test_undeclared_stack_is_rejected(self):
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.call(
+                        "missing", "push",
+                        [self.literal("INTEGER_LITERAL", "5")]
+                    )
+                }
+            ]
+        })
+
+        self.assertTrue(any("missing" in error for error in errors))
 
 
 if __name__ == "__main__":
