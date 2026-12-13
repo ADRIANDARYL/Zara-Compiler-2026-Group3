@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 
-# Locate the existing symbol table.
+# Locate the existing symbol table and semantic analyzer.
 SRC_DIR = Path(__file__).resolve().parents[1]
 SYMBOL_TABLE_PATH = SRC_DIR / "symbol-table" / "symbol_table.py"
 ANALYZER_PATH = Path(__file__).parent / "semantic_analyzer.py"
@@ -32,6 +32,42 @@ class TestSemanticAnalyzer(unittest.TestCase):
         self.symbol_table = SymbolTable()
         self.analyzer = SemanticAnalyzer(self.symbol_table)
 
+    def literal(self, data_type, value):
+        return {
+            "type": "Literal",
+            "data_type": data_type,
+            "value": value
+        }
+
+    def identifier(self, name):
+        return {
+            "type": "Identifier",
+            "name": name
+        }
+
+    def make_function(self, name="calculate", return_type="Integer",
+                      parameters=None, body_statements=None):
+        if parameters is None:
+            parameters = []
+
+        if body_statements is None:
+            body_statements = []
+
+        return {
+            "type": "FunctionDeclaration",
+            "name": name,
+            "return_type": return_type,
+            "parameters": parameters,
+            "body": {
+                "type": "Block",
+                "statements": body_statements
+            }
+        }
+
+    # --------------------------------------------------
+    # VARIABLE DECLARATION AND ASSIGNMENT
+    # --------------------------------------------------
+
     def test_valid_integer_declaration(self):
         ast = {
             "type": "Program",
@@ -40,11 +76,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
                     "type": "VariableDeclaration",
                     "data_type": "Integer",
                     "name": "age",
-                    "initializer": {
-                        "type": "Literal",
-                        "data_type": "INTEGER_LITERAL",
-                        "value": "19"
-                    }
+                    "initializer": self.literal("INTEGER_LITERAL", "19")
                 }
             ]
         }
@@ -66,15 +98,8 @@ class TestSemanticAnalyzer(unittest.TestCase):
                 },
                 {
                     "type": "Assignment",
-                    "target": {
-                        "type": "Identifier",
-                        "name": "age"
-                    },
-                    "value": {
-                        "type": "Literal",
-                        "data_type": "STRING_LITERAL",
-                        "value": "\"Hello\""
-                    }
+                    "target": self.identifier("age"),
+                    "value": self.literal("STRING_LITERAL", '"Hello"')
                 }
             ]
         }
@@ -89,15 +114,8 @@ class TestSemanticAnalyzer(unittest.TestCase):
             "statements": [
                 {
                     "type": "Assignment",
-                    "target": {
-                        "type": "Identifier",
-                        "name": "unknown"
-                    },
-                    "value": {
-                        "type": "Literal",
-                        "data_type": "INTEGER_LITERAL",
-                        "value": "10"
-                    }
+                    "target": self.identifier("unknown"),
+                    "value": self.literal("INTEGER_LITERAL", "10")
                 }
             ]
         }
@@ -117,16 +135,8 @@ class TestSemanticAnalyzer(unittest.TestCase):
                     "initializer": {
                         "type": "BinaryExpression",
                         "operator": "+",
-                        "left": {
-                            "type": "Literal",
-                            "data_type": "INTEGER_LITERAL",
-                            "value": "10"
-                        },
-                        "right": {
-                            "type": "Literal",
-                            "data_type": "INTEGER_LITERAL",
-                            "value": "5"
-                        }
+                        "left": self.literal("INTEGER_LITERAL", "10"),
+                        "right": self.literal("INTEGER_LITERAL", "5")
                     }
                 }
             ]
@@ -137,6 +147,34 @@ class TestSemanticAnalyzer(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(self.symbol_table.search("total").value, 15)
 
+    def test_duplicate_variable_declaration(self):
+        ast = {
+            "type": "Program",
+            "statements": [
+                {
+                    "type": "VariableDeclaration",
+                    "data_type": "Integer",
+                    "name": "age",
+                    "initializer": None
+                },
+                {
+                    "type": "VariableDeclaration",
+                    "data_type": "Integer",
+                    "name": "age",
+                    "initializer": None
+                }
+            ]
+        }
+
+        errors = self.analyzer.analyze(ast)
+
+        self.assertTrue(
+            any("already declared" in error for error in errors)
+        )
+
+    # --------------------------------------------------
+    # SCOPE MANAGEMENT
+    # --------------------------------------------------
 
     def test_block_variable_not_accessible_outside(self):
         ast = {
@@ -155,12 +193,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
                 },
                 {
                     "type": "PrintStatement",
-                    "arguments": [
-                        {
-                            "type": "Identifier",
-                            "name": "score"
-                        }
-                    ]
+                    "arguments": [self.identifier("score")]
                 }
             ]
         }
@@ -184,15 +217,8 @@ class TestSemanticAnalyzer(unittest.TestCase):
                     "statements": [
                         {
                             "type": "Assignment",
-                            "target": {
-                                "type": "Identifier",
-                                "name": "age"
-                            },
-                            "value": {
-                                "type": "Literal",
-                                "data_type": "INTEGER_LITERAL",
-                                "value": "20"
-                            }
+                            "target": self.identifier("age"),
+                            "value": self.literal("INTEGER_LITERAL", "20")
                         }
                     ]
                 }
@@ -204,17 +230,17 @@ class TestSemanticAnalyzer(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(self.symbol_table.search("age").value, 20)
 
+    # --------------------------------------------------
+    # IF-ELSE VALIDATION
+    # --------------------------------------------------
+
     def test_valid_if_condition(self):
         ast = {
             "type": "Program",
             "statements": [
                 {
                     "type": "IfStatement",
-                    "condition": {
-                        "type": "Literal",
-                        "data_type": "BOOLEAN_LITERAL",
-                        "value": "true"
-                    },
+                    "condition": self.literal("BOOLEAN_LITERAL", "true"),
                     "then_branch": {
                         "type": "Block",
                         "statements": []
@@ -234,11 +260,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
             "statements": [
                 {
                     "type": "IfStatement",
-                    "condition": {
-                        "type": "Literal",
-                        "data_type": "INTEGER_LITERAL",
-                        "value": "10"
-                    },
+                    "condition": self.literal("INTEGER_LITERAL", "10"),
                     "then_branch": {
                         "type": "Block",
                         "statements": []
@@ -254,7 +276,11 @@ class TestSemanticAnalyzer(unittest.TestCase):
             any("If condition must evaluate to Boolean" in error
                 for error in errors)
         )
-        
+
+    # --------------------------------------------------
+    # FOR LOOP VALIDATION
+    # --------------------------------------------------
+
     def make_for_loop(self, condition):
         return {
             "type": "ForStatement",
@@ -262,20 +288,13 @@ class TestSemanticAnalyzer(unittest.TestCase):
                 "type": "VariableDeclaration",
                 "data_type": "Integer",
                 "name": "i",
-                "initializer": {
-                    "type": "Literal",
-                    "data_type": "INTEGER_LITERAL",
-                    "value": "0"
-                }
+                "initializer": self.literal("INTEGER_LITERAL", "0")
             },
             "condition": condition,
             "update": {
                 "type": "UpdateStatement",
                 "operator": "++",
-                "target": {
-                    "type": "Identifier",
-                    "name": "i"
-                }
+                "target": self.identifier("i")
             },
             "body": {
                 "type": "Block",
@@ -287,15 +306,8 @@ class TestSemanticAnalyzer(unittest.TestCase):
         condition = {
             "type": "BinaryExpression",
             "operator": "<",
-            "left": {
-                "type": "Identifier",
-                "name": "i"
-            },
-            "right": {
-                "type": "Literal",
-                "data_type": "INTEGER_LITERAL",
-                "value": "5"
-            }
+            "left": self.identifier("i"),
+            "right": self.literal("INTEGER_LITERAL", "5")
         }
 
         ast = {
@@ -308,15 +320,13 @@ class TestSemanticAnalyzer(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_invalid_for_loop_condition(self):
-        condition = {
-            "type": "Literal",
-            "data_type": "INTEGER_LITERAL",
-            "value": "10"
-        }
-
         ast = {
             "type": "Program",
-            "statements": [self.make_for_loop(condition)]
+            "statements": [
+                self.make_for_loop(
+                    self.literal("INTEGER_LITERAL", "10")
+                )
+            ]
         }
 
         errors = self.analyzer.analyze(ast)
@@ -327,41 +337,108 @@ class TestSemanticAnalyzer(unittest.TestCase):
         )
 
     def test_undeclared_variable_in_for_condition(self):
-        condition = {
-            "type": "Identifier",
-            "name": "unknown"
-        }
-
         ast = {
             "type": "Program",
-            "statements": [self.make_for_loop(condition)]
+            "statements": [
+                self.make_for_loop(self.identifier("unknown"))
+            ]
+        }
+
+        errors = self.analyzer.analyze(ast)
+
+        self.assertTrue(any("unknown" in error for error in errors))
+
+    def test_for_loop_variable_scope(self):
+        ast = {
+            "type": "Program",
+            "statements": [
+                self.make_for_loop(
+                    self.literal("BOOLEAN_LITERAL", "true")
+                ),
+                {
+                    "type": "PrintStatement",
+                    "arguments": [self.identifier("i")]
+                }
+            ]
+        }
+
+        errors = self.analyzer.analyze(ast)
+
+        self.assertTrue(any("i" in error for error in errors))
+
+    # --------------------------------------------------
+    # DO-WHILE LOOP VALIDATION
+    # --------------------------------------------------
+
+    def make_do_while(self, condition):
+        return {
+            "type": "DoWhileStatement",
+            "body": {
+                "type": "Block",
+                "statements": []
+            },
+            "condition": condition
+        }
+
+    def test_valid_do_while_condition(self):
+        ast = {
+            "type": "Program",
+            "statements": [
+                self.make_do_while(
+                    self.literal("BOOLEAN_LITERAL", "true")
+                )
+            ]
+        }
+
+        errors = self.analyzer.analyze(ast)
+
+        self.assertEqual(errors, [])
+
+    def test_invalid_do_while_condition(self):
+        ast = {
+            "type": "Program",
+            "statements": [
+                self.make_do_while(
+                    self.literal("INTEGER_LITERAL", "10")
+                )
+            ]
         }
 
         errors = self.analyzer.analyze(ast)
 
         self.assertTrue(
-            any("unknown" in error for error in errors)
+            any("Do-while condition must evaluate to Boolean" in error
+                for error in errors)
         )
 
-    def test_for_loop_variable_scope(self):
-        condition = {
-            "type": "Literal",
-            "data_type": "BOOLEAN_LITERAL",
-            "value": "true"
-        }
+    # --------------------------------------------------
+    # FUNCTION DECLARATION AND PARAMETER VALIDATION
+    # --------------------------------------------------
+
+    def test_function_parameter_scope(self):
+        function = self.make_function(
+            parameters=[
+                {
+                    "type": "Parameter",
+                    "name": "value",
+                    "data_type": "Integer"
+                }
+            ],
+            body_statements=[
+                {
+                    "type": "ExpressionStatement",
+                    "expression": self.identifier("value")
+                }
+            ]
+        )
 
         ast = {
             "type": "Program",
             "statements": [
-                self.make_for_loop(condition),
+                function,
                 {
-                    "type": "PrintStatement",
-                    "arguments": [
-                        {
-                            "type": "Identifier",
-                            "name": "i"
-                        }
-                    ]
+                    "type": "ExpressionStatement",
+                    "expression": self.identifier("value")
                 }
             ]
         }
@@ -369,8 +446,266 @@ class TestSemanticAnalyzer(unittest.TestCase):
         errors = self.analyzer.analyze(ast)
 
         self.assertTrue(
-            any("i" in error for error in errors)
+            any("value" in error and "not declared" in error
+                for error in errors)
         )
+
+    def test_valid_function_return(self):
+        function = self.make_function(
+            body_statements=[
+                {
+                    "type": "ReturnStatement",
+                    "value": self.literal("INTEGER_LITERAL", "10")
+                }
+            ]
+        )
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [function]
+        })
+
+        self.assertEqual(errors, [])
+
+    def test_invalid_function_return_type(self):
+        function = self.make_function(
+            body_statements=[
+                {
+                    "type": "ReturnStatement",
+                    "value": self.literal("STRING_LITERAL", '"hello"')
+                }
+            ]
+        )
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [function]
+        })
+
+        self.assertTrue(
+            any("must return Integer" in error for error in errors)
+        )
+
+    def test_return_outside_function(self):
+        ast = {
+            "type": "Program",
+            "statements": [
+                {
+                    "type": "ReturnStatement",
+                    "value": self.literal("INTEGER_LITERAL", "10")
+                }
+            ]
+        }
+
+        errors = self.analyzer.analyze(ast)
+
+        self.assertTrue(
+            any("outside a function" in error for error in errors)
+        )
+
+    def test_function_missing_return(self):
+        function = self.make_function()
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [function]
+        })
+
+        self.assertTrue(
+            any("must contain a return statement" in error
+                for error in errors)
+        )
+
+    def test_valid_function_call(self):
+        function = self.make_function(
+            parameters=[
+                {
+                    "type": "Parameter",
+                    "name": "value",
+                    "data_type": "Integer"
+                }
+            ],
+            body_statements=[
+                {
+                    "type": "ReturnStatement",
+                    "value": self.identifier("value")
+                }
+            ]
+        )
+
+        call = {
+            "type": "ExpressionStatement",
+            "expression": {
+                "type": "CallExpression",
+                "callee": self.identifier("calculate"),
+                "arguments": [
+                    self.literal("INTEGER_LITERAL", "5")
+                ]
+            }
+        }
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [function, call]
+        })
+
+        self.assertEqual(errors, [])
+
+    def test_undeclared_function_call(self):
+        call = {
+            "type": "ExpressionStatement",
+            "expression": {
+                "type": "CallExpression",
+                "callee": self.identifier("unknown_function"),
+                "arguments": []
+            }
+        }
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [call]
+        })
+
+        self.assertTrue(
+            any("not declared" in error for error in errors)
+        )
+
+    # --------------------------------------------------
+    # ADDITIONAL FUNCTION VALIDATION
+    # --------------------------------------------------
+
+    def test_duplicate_function_declaration(self):
+        first = self.make_function(
+            body_statements=[
+                {
+                    "type": "ReturnStatement",
+                    "value": self.literal("INTEGER_LITERAL", "1")
+                }
+            ]
+        )
+
+        second = self.make_function(
+            body_statements=[
+                {
+                    "type": "ReturnStatement",
+                    "value": self.literal("INTEGER_LITERAL", "2")
+                }
+            ]
+        )
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [first, second]
+        })
+
+        self.assertTrue(
+            any("already declared" in error for error in errors)
+        )
+
+    def test_duplicate_function_parameters(self):
+        function = self.make_function(
+            parameters=[
+                {
+                    "type": "Parameter",
+                    "name": "value",
+                    "data_type": "Integer"
+                },
+                {
+                    "type": "Parameter",
+                    "name": "value",
+                    "data_type": "Float"
+                }
+            ],
+            body_statements=[
+                {
+                    "type": "ReturnStatement",
+                    "value": self.literal("INTEGER_LITERAL", "1")
+                }
+            ]
+        )
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [function]
+        })
+
+        self.assertTrue(
+            any("Duplicate parameter" in error for error in errors)
+        )
+
+    def test_function_call_wrong_argument_count(self):
+        function = self.make_function(
+            parameters=[
+                {
+                    "type": "Parameter",
+                    "name": "value",
+                    "data_type": "Integer"
+                }
+            ],
+            body_statements=[
+                {
+                    "type": "ReturnStatement",
+                    "value": self.identifier("value")
+                }
+            ]
+        )
+
+        call = {
+            "type": "ExpressionStatement",
+            "expression": {
+                "type": "CallExpression",
+                "callee": self.identifier("calculate"),
+                "arguments": []
+            }
+        }
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [function, call]
+        })
+
+        self.assertTrue(
+            any("expects 1 arguments, but got 0" in error
+                for error in errors)
+        )
+
+    def test_function_call_wrong_argument_type(self):
+        function = self.make_function(
+            parameters=[
+                {
+                    "type": "Parameter",
+                    "name": "value",
+                    "data_type": "Integer"
+                }
+            ],
+            body_statements=[
+                {
+                    "type": "ReturnStatement",
+                    "value": self.identifier("value")
+                }
+            ]
+        )
+
+        call = {
+            "type": "ExpressionStatement",
+            "expression": {
+                "type": "CallExpression",
+                "callee": self.identifier("calculate"),
+                "arguments": [
+                    self.literal("STRING_LITERAL", '"hello"')
+                ]
+            }
+        }
+
+        errors = self.analyzer.analyze({
+            "type": "Program",
+            "statements": [function, call]
+        })
+
+        self.assertTrue(
+            any("must be Integer" in error for error in errors)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
