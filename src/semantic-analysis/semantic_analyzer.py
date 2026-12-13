@@ -9,14 +9,12 @@ Responsibilities:
 3. Variable declaration and usage validation
 4. Assignment validation
 5. Expression type checking
+6. Function and return validation
+7. Control-flow validation
 """
 
 from dataclasses import dataclass
 from typing import Any
-
-# Import the existing symbol table.
-# The folder name contains a hyphen, so we will handle
-# loading this module when setting up the tests.
 
 
 class SemanticError(Exception):
@@ -46,6 +44,9 @@ class SemanticAnalyzer:
     def __init__(self, symbol_table):
         self.symbol_table = symbol_table
         self.errors = []
+        self.functions = {}
+        self.current_function = None
+        self.function_returns = {}
 
     def error(self, message):
         """Record a semantic error."""
@@ -54,11 +55,14 @@ class SemanticAnalyzer:
     def analyze(self, ast):
         """Start semantic analysis from the Program AST node."""
         self.errors.clear()
+        self.functions.clear()
+        self.function_returns.clear()
+        self.current_function = None
 
         if ast is None:
             raise SemanticError("Cannot analyse an empty AST.")
 
-        if ast.get("type") != "Program":
+        if not isinstance(ast, dict) or ast.get("type") != "Program":
             raise SemanticError("Expected a Program AST node.")
 
         for statement in ast.get("statements", []):
@@ -80,16 +84,16 @@ class SemanticAnalyzer:
         elif statement_type == "Assignment":
             self.analyze_assignment(statement)
 
-       
+        elif statement_type == "UpdateStatement":
+            self.analyze_update(statement)
+
         elif statement_type == "Block":
-            # Create a new scope for the block.
             self.symbol_table.enter_scope("block")
 
             try:
                 for item in statement.get("statements", []):
                     self.analyze_statement(item)
             finally:
-                # Always exit the block scope.
                 self.symbol_table.exit_scope()
 
         elif statement_type == "ExpressionStatement":
@@ -105,10 +109,200 @@ class SemanticAnalyzer:
         elif statement_type == "ForStatement":
             self.analyze_for_statement(statement)
 
+        elif statement_type == "DoWhileStatement":
+            self.analyze_do_while_statement(statement)
+
+        elif statement_type == "FunctionDeclaration":
+            self.analyze_function_declaration(statement)
+
+        elif statement_type == "ReturnStatement":
+            self.analyze_return_statement(statement)
+
         else:
             self.error(
                 f"Semantic analysis not yet implemented for: {statement_type}"
             )
+
+    def analyze_function_declaration(self, statement):
+        """Register and analyse a function declaration."""
+        name = statement.get("name")
+        return_type = statement.get("return_type")
+        parameters = statement.get("parameters", [])
+        body = statement.get("body")
+
+        supported_types = {"Integer", "Float", "String"}
+
+        if not name or not return_type:
+            self.error("Invalid function declaration.")
+            return
+
+        if name in self.functions:
+            self.error(f"Function '{name}' is already declared.")
+            return
+
+        if return_type not in supported_types:
+            self.error(
+                f"Unsupported function return type: {return_type}."
+            )
+            return
+
+        if not isinstance(parameters, list):
+            self.error(f"Invalid parameters in function '{name}'.")
+            return
+
+        parameter_names = set()
+
+        for parameter in parameters:
+            if not isinstance(parameter, dict):
+                self.error(f"Invalid parameter in function '{name}'.")
+                return
+
+            parameter_name = parameter.get("name")
+            parameter_type = parameter.get("data_type")
+
+            if not parameter_name or parameter_type not in supported_types:
+                self.error(f"Invalid parameter in function '{name}'.")
+                return
+
+            if parameter_name in parameter_names:
+                self.error(
+                    f"Duplicate parameter '{parameter_name}' "
+                    f"in function '{name}'."
+                )
+                return
+
+            parameter_names.add(parameter_name)
+
+        if not isinstance(body, dict):
+            self.error(f"Invalid body in function '{name}'.")
+            return
+
+        # Register before analysing the body to allow recursive calls.
+        self.functions[name] = {
+            "return_type": return_type,
+            "parameters": parameters
+        }
+
+        previous_function = self.current_function
+        self.current_function = name
+        self.function_returns[name] = False
+
+        self.symbol_table.enter_scope(f"function_{name}")
+
+        try:
+            defaults = {
+                "Integer": 0,
+                "Float": 0.0,
+                "String": ""
+            }
+
+            for parameter in parameters:
+                self.symbol_table.add(
+                    parameter["name"],
+                    parameter["data_type"],
+                    defaults[parameter["data_type"]]
+                )
+
+            self.analyze_statement(body)
+
+            if not self.function_returns[name]:
+                self.error(
+                    f"Function '{name}' must contain a return statement."
+                )
+
+        except Exception as error:
+            self.error(str(error))
+
+        finally:
+            self.symbol_table.exit_scope()
+            self.current_function = previous_function
+
+    def analyze_return_statement(self, statement):
+        """Validate return statements inside functions."""
+        if self.current_function is None:
+            self.error("Return statement outside a function.")
+            return
+
+        return_value = statement.get("value")
+
+        if return_value is None:
+            self.error("Return statement must have a value.")
+            return
+
+        result = self.analyze_expression(return_value)
+
+        if result is None:
+            return
+
+        expected_type = self.functions[
+            self.current_function
+        ]["return_type"]
+
+        if not self.is_compatible(expected_type, result.data_type):
+            self.error(
+                f"Function '{self.current_function}' must return "
+                f"{expected_type}, but got {result.data_type}."
+            )
+            return
+
+        self.function_returns[self.current_function] = True
+
+    def analyze_call_expression(self, expression):
+        """Validate function calls and their arguments."""
+        callee = expression.get("callee")
+        arguments = expression.get("arguments", [])
+
+        if not isinstance(callee, dict) or callee.get("type") != "Identifier":
+            self.error("Invalid function call.")
+            return None
+
+        if not isinstance(arguments, list):
+            self.error("Invalid function call arguments.")
+            return None
+
+        function_name = callee.get("name")
+
+        # Built-in input() function.
+        if function_name == "input":
+            for argument in arguments:
+                if self.analyze_expression(argument) is None:
+                    return None
+
+            return ExpressionInfo("String")
+
+        if function_name not in self.functions:
+            self.error(f"Function '{function_name}' is not declared.")
+            return None
+
+        function = self.functions[function_name]
+        parameters = function["parameters"]
+
+        if len(arguments) != len(parameters):
+            self.error(
+                f"Function '{function_name}' expects "
+                f"{len(parameters)} arguments, but got {len(arguments)}."
+            )
+            return None
+
+        for argument, parameter in zip(arguments, parameters):
+            argument_info = self.analyze_expression(argument)
+
+            if argument_info is None:
+                return None
+
+            expected_type = parameter["data_type"]
+
+            if not self.is_compatible(
+                expected_type, argument_info.data_type
+            ):
+                self.error(
+                    f"Argument for parameter '{parameter['name']}' "
+                    f"in function '{function_name}' must be "
+                    f"{expected_type}, but got {argument_info.data_type}."
+                )
+                return None
+
+        return ExpressionInfo(function["return_type"])
 
     def analyze_declaration(self, statement):
         """Check and register a variable declaration."""
@@ -127,12 +321,11 @@ class SemanticAnalyzer:
             return
 
         try:
-            # Check whether the variable already exists in this scope.
-            if name in self.symbol_table.current_scope():
+            # scopes[-1] is the actual current scope dictionary.
+            if name in self.symbol_table.scopes[-1]:
                 self.error(f"Variable '{name}' is already declared.")
                 return
 
-            # Use a valid default value for an uninitialized variable.
             defaults = {
                 "Integer": 0,
                 "Float": 0.0,
@@ -231,7 +424,6 @@ class SemanticAnalyzer:
         if expected_type == actual_type:
             return True
 
-        # Integer values can safely be assigned to Float variables.
         if expected_type == "Float" and actual_type == "Integer":
             return True
 
@@ -256,6 +448,9 @@ class SemanticAnalyzer:
 
         if expression_type == "UnaryExpression":
             return self.analyze_unary_expression(expression)
+
+        if expression_type == "CallExpression":
+            return self.analyze_call_expression(expression)
 
         self.error(
             f"Expression analysis not yet implemented for: {expression_type}"
@@ -306,16 +501,16 @@ class SemanticAnalyzer:
             return None
 
         operator = expression.get("operator")
-
         numeric_types = {"Integer", "Float"}
 
-        # Arithmetic operations.
         if operator in {"+", "-", "*", "/", "%"}:
             if operator == "+" and left.data_type == right.data_type == "String":
-                return ExpressionInfo(
-                    "String",
-                    left.value + right.value
-                )
+                value = None
+
+                if left.value is not None and right.value is not None:
+                    value = left.value + right.value
+
+                return ExpressionInfo("String", value)
 
             if left.data_type not in numeric_types or right.data_type not in numeric_types:
                 self.error(
@@ -352,7 +547,6 @@ class SemanticAnalyzer:
 
             return ExpressionInfo(result_type)
 
-        # Comparison operations.
         if operator in {"==", "!=", ">", "<", ">=", "<="}:
             if operator in {">", "<", ">=", "<="}:
                 if left.data_type not in numeric_types or right.data_type not in numeric_types:
@@ -367,7 +561,6 @@ class SemanticAnalyzer:
 
             return ExpressionInfo("Boolean")
 
-        # Logical operations.
         if operator in {"&&", "||"}:
             if left.data_type != "Boolean" or right.data_type != "Boolean":
                 self.error(
@@ -407,20 +600,17 @@ class SemanticAnalyzer:
 
         self.error(f"Unsupported unary operator: {operator}")
         return None
-    
+
     def analyze_for_statement(self, statement):
         """Validate and analyse a for loop."""
-
         self.symbol_table.enter_scope("for_loop")
 
         try:
-            # Analyse the initializer.
             initializer = statement.get("initializer")
 
             if initializer is not None:
                 self.analyze_statement(initializer)
 
-            # Check that the loop condition is Boolean.
             condition = self.analyze_expression(
                 statement.get("condition")
             )
@@ -431,7 +621,6 @@ class SemanticAnalyzer:
                     f"got {condition.data_type}."
                 )
 
-            # Analyse the update expression.
             update = statement.get("update")
 
             if update is not None:
@@ -440,7 +629,6 @@ class SemanticAnalyzer:
                 else:
                     self.analyze_statement(update)
 
-            # Analyse the loop body.
             body = statement.get("body")
 
             if body is not None:
@@ -449,9 +637,34 @@ class SemanticAnalyzer:
         finally:
             self.symbol_table.exit_scope()
 
+    def analyze_do_while_statement(self, statement):
+        """Validate and analyse a do-while loop."""
+        self.symbol_table.enter_scope("do_while_loop")
+
+        try:
+            # The body is analysed before the condition.
+            body = statement.get("body")
+
+            if body is not None:
+                self.analyze_statement(body)
+            else:
+                self.error("Do-while loop is missing its body.")
+
+            condition = self.analyze_expression(
+                statement.get("condition")
+            )
+
+            if condition is not None and condition.data_type != "Boolean":
+                self.error(
+                    "Do-while condition must evaluate to Boolean, "
+                    f"got {condition.data_type}."
+                )
+
+        finally:
+            self.symbol_table.exit_scope()
+
     def analyze_if_statement(self, statement):
         """Validate and analyse an if-else statement."""
-
         condition = self.analyze_expression(
             statement.get("condition")
         )
@@ -466,13 +679,11 @@ class SemanticAnalyzer:
             )
             return
 
-        # Analyse the true branch.
         then_branch = statement.get("then_branch")
 
         if then_branch is not None:
             self.analyze_statement(then_branch)
 
-        # Analyse the optional false branch.
         else_branch = statement.get("else_branch")
 
         if else_branch is not None:
