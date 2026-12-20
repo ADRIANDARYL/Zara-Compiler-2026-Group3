@@ -26,13 +26,21 @@ class ZaraOptimizer:
         "NEG": lambda value: -value,
     }
 
-    # Only these operations are considered safe to remove when unused.
-    # Unknown operations are preserved by default.
     PURE_OPERATIONS = {
         "ASSIGN",
         "ADD", "SUB", "MUL", "DIV", "MOD",
         "GT", "LT", "GTE", "LTE", "EQ", "NEQ",
         "AND", "OR", "NEG", "NOT",
+    }
+
+    HOISTABLE_OPERATIONS = set(BINARY_OPERATORS) | {"NEG"}
+
+    # These operations may change values or have effects that this
+    # conservative LICM implementation cannot safely analyze.
+    LICM_BARRIERS = {
+        "CALL", "INPUT",
+        "STACK_CREATE", "STACK_PUSH", "STACK_POP", "STACK_PEEK",
+        "ARRAY_STORE",
     }
 
     def _parse_number(self, value):
@@ -63,11 +71,7 @@ class ZaraOptimizer:
         return str(value)
 
     def constant_folding(self, instructions):
-        """
-        Evaluate operations whose operands are numeric constants.
-
-        The original instruction list is not modified.
-        """
+        """Evaluate operations whose operands are numeric constants."""
         optimized = []
 
         for instruction in instructions:
@@ -133,13 +137,7 @@ class ZaraOptimizer:
         return used
 
     def dead_code_elimination(self, instructions):
-        """
-        Remove unused pure computations.
-
-        This conservative implementation checks references across the
-        entire instruction sequence to avoid unsafe removal around
-        branches and labels. Unknown and side-effecting operations stay.
-        """
+        """Remove unused pure computations."""
         optimized = [instruction.copy() for instruction in instructions]
 
         changed = True
@@ -169,7 +167,169 @@ class ZaraOptimizer:
 
         return optimized
 
+    def _find_loops(self, instructions):
+        """Find simple loops represented by backward GOTO instructions."""
+        label_positions = {
+            instruction.get("result"): index
+            for index, instruction in enumerate(instructions)
+            if instruction.get("op") == "LABEL"
+        }
+
+        loops = []
+
+        for end_index, instruction in enumerate(instructions):
+            if instruction.get("op") != "GOTO":
+                continue
+
+            target = instruction.get("result")
+            start_index = label_positions.get(target)
+
+            if start_index is not None and start_index < end_index:
+                loops.append((start_index, end_index))
+
+        # Analyze smaller, inner loops before larger, outer loops.
+        return sorted(
+            loops,
+            key=lambda loop: loop[1] - loop[0]
+        )
+
+    def _get_loop_modified_values(self, instructions, start, end):
+        """Find values assigned anywhere inside a loop."""
+        modified = set()
+
+        for instruction in instructions[start + 1:end + 1]:
+            op = instruction.get("op")
+            result = instruction.get("result")
+
+            if op not in {"LABEL", "GOTO", "IF_FALSE"}:
+                if isinstance(result, str):
+                    modified.add(result)
+
+        return modified
+
+    def _loop_has_licm_barrier(self, instructions, start, end):
+        """Check whether a loop contains an operation unsafe for this LICM."""
+        for instruction in instructions[start + 1:end + 1]:
+            if instruction.get("op") in self.LICM_BARRIERS:
+                return True
+
+        return False
+
+    def _is_loop_invariant_operand(self, operand, modified, invariant_values):
+        """Check whether an operand is unchanged throughout the loop."""
+        if not isinstance(operand, str):
+            return True
+
+        if self._parse_number(operand) is not None:
+            return True
+
+        if operand in invariant_values:
+            return True
+
+        return operand not in modified
+
+    def _get_invariant_instruction_indexes(self, instructions, start, end):
+        """Identify safe arithmetic instructions that can leave a loop."""
+        if self._loop_has_licm_barrier(instructions, start, end):
+            return []
+
+        modified = self._get_loop_modified_values(
+            instructions, start, end
+        )
+
+        invariant_values = set()
+        invariant_indexes = []
+
+        for index in range(start + 1, end):
+            instruction = instructions[index]
+            op = instruction.get("op")
+            result = instruction.get("result")
+
+            if op not in self.HOISTABLE_OPERATIONS:
+                continue
+
+            # Only move temporary computations, not assignments to
+            # program variables.
+            if not isinstance(result, str) or not result.startswith("t"):
+                continue
+
+            operands = [instruction.get("arg1")]
+
+            if op in self.BINARY_OPERATORS:
+                operands.append(instruction.get("arg2"))
+
+            if all(
+                self._is_loop_invariant_operand(
+                    operand, modified, invariant_values
+                )
+                for operand in operands
+            ):
+                invariant_indexes.append(index)
+                invariant_values.add(result)
+
+        return invariant_indexes
+
+    def loop_invariant_code_motion(self, instructions):
+        """
+        Move safe loop-invariant temporary computations before loop headers.
+
+        This implementation targets loops represented by a LABEL and a
+        backward GOTO. It deliberately avoids loops containing operations
+        that may modify values through effects the optimizer cannot inspect.
+        """
+        optimized = [instruction.copy() for instruction in instructions]
+
+        # Re-discover loop positions after each transformation because
+        # moving instructions changes instruction indexes.
+        while True:
+            moved_something = False
+
+            for start, end in self._find_loops(optimized):
+                invariant_indexes = self._get_invariant_instruction_indexes(
+                    optimized, start, end
+                )
+
+                if not invariant_indexes:
+                    continue
+
+                hoisted = [
+                    optimized[index]
+                    for index in invariant_indexes
+                ]
+
+                invariant_index_set = set(invariant_indexes)
+
+                remaining = [
+                    instruction
+                    for index, instruction in enumerate(optimized)
+                    if index not in invariant_index_set
+                ]
+
+                # Find the loop header again in the shortened instruction list.
+                header_label = optimized[start].get("result")
+                new_header_index = next(
+                    index
+                    for index, instruction in enumerate(remaining)
+                    if instruction.get("op") == "LABEL"
+                    and instruction.get("result") == header_label
+                )
+
+                optimized = (
+                    remaining[:new_header_index]
+                    + hoisted
+                    + remaining[new_header_index:]
+                )
+
+                moved_something = True
+                break
+
+            if not moved_something:
+                break
+
+        return optimized
+
     def optimize(self, instructions):
-        """Run the currently implemented optimization passes."""
+        """Run all implemented optimization passes."""
         folded = self.constant_folding(instructions)
-        return self.dead_code_elimination(folded)
+        hoisted = self.loop_invariant_code_motion(folded)
+        return self.dead_code_elimination(hoisted)
