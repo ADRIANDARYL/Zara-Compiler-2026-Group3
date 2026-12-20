@@ -26,6 +26,15 @@ class ZaraOptimizer:
         "NEG": lambda value: -value,
     }
 
+    # Only these operations are considered safe to remove when unused.
+    # Unknown operations are preserved by default.
+    PURE_OPERATIONS = {
+        "ASSIGN",
+        "ADD", "SUB", "MUL", "DIV", "MOD",
+        "GT", "LT", "GTE", "LTE", "EQ", "NEQ",
+        "AND", "OR", "NEG", "NOT",
+    }
+
     def _parse_number(self, value):
         """Return a numeric literal, or None if the value is not numeric."""
         if not isinstance(value, str):
@@ -110,6 +119,57 @@ class ZaraOptimizer:
 
         return optimized
 
+    def _get_used_values(self, instructions):
+        """Collect values referenced by TAC instruction operands."""
+        used = set()
+
+        for instruction in instructions:
+            for field in ("arg1", "arg2"):
+                value = instruction.get(field)
+
+                if isinstance(value, str):
+                    used.add(value)
+
+        return used
+
+    def dead_code_elimination(self, instructions):
+        """
+        Remove unused pure computations.
+
+        This conservative implementation checks references across the
+        entire instruction sequence to avoid unsafe removal around
+        branches and labels. Unknown and side-effecting operations stay.
+        """
+        optimized = [instruction.copy() for instruction in instructions]
+
+        changed = True
+
+        while changed:
+            changed = False
+            used_values = self._get_used_values(optimized)
+            remaining = []
+
+            for instruction in optimized:
+                op = instruction.get("op")
+                result = instruction.get("result")
+
+                is_removable = (
+                    op in self.PURE_OPERATIONS
+                    and isinstance(result, str)
+                    and result not in used_values
+                )
+
+                if is_removable:
+                    changed = True
+                    continue
+
+                remaining.append(instruction)
+
+            optimized = remaining
+
+        return optimized
+
     def optimize(self, instructions):
-        """Run all currently implemented optimization passes."""
-        return self.constant_folding(instructions)
+        """Run the currently implemented optimization passes."""
+        folded = self.constant_folding(instructions)
+        return self.dead_code_elimination(folded)
